@@ -57,11 +57,19 @@ class MainActivity : ComponentActivity() {
 
                 if (hasCameraPermission) {
                     var seconds by remember { mutableIntStateOf(30) }
+                    var mirrorEnabled by remember { mutableStateOf(false) }
                     Box(modifier = Modifier.fillMaxSize()) {
-                        CameraPreview(modifier = Modifier.fillMaxSize())
+                        MirrorCameraScreen(
+                            seconds = seconds,
+                            mirrorEnabled = mirrorEnabled,
+                            onMirrorDisable = { mirrorEnabled = false },
+                            modifier = Modifier.fillMaxSize(),
+                        )
                         SecondsDial(
                             seconds = seconds,
                             onSecondsChange = { seconds = it },
+                            mirrorModeActive = mirrorEnabled,
+                            onMirrorToggle = { mirrorEnabled = !mirrorEnabled },
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(DialMargin),

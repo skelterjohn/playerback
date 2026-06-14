@@ -1,0 +1,385 @@
+package skelterjohn.playerback
+
+import android.content.Context
+import android.util.Log
+import android.graphics.Matrix
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+private const val TAG = "MirrorCameraScreen"
+
+private enum class MirrorPhase {
+    Live,
+    Recording,
+    Playing,
+}
+
+@Composable
+fun MirrorCameraScreen(
+    seconds: Int,
+    mirrorEnabled: Boolean,
+    onMirrorDisable: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentSeconds by rememberUpdatedState(seconds)
+    val currentMirrorEnabled by rememberUpdatedState(mirrorEnabled)
+
+    var phase by remember { mutableStateOf(MirrorPhase.Live) }
+    var playbackFile by remember { mutableStateOf<File?>(null) }
+    var playbackComplete by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+    val videoCaptureHolder = remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    val activeRecording = remember { mutableStateOf<Recording?>(null) }
+    val cameraBound = remember { mutableStateOf(false) }
+
+    val needsCamera = phase != MirrorPhase.Playing
+
+    DisposableEffect(lifecycleOwner, needsCamera) {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        val executor = ContextCompat.getMainExecutor(context)
+
+        if (!needsCamera) {
+            cameraProviderFuture.addListener(
+                {
+                    cameraProviderFuture.get().unbindAll()
+                    cameraBound.value = false
+                },
+                executor,
+            )
+            onDispose { }
+        } else {
+            val listener = Runnable {
+                val cameraProvider = cameraProviderFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(Quality.HD))
+                    .build()
+                val videoCapture = VideoCapture.withOutput(recorder)
+                videoCaptureHolder.value = videoCapture
+                try {
+                    cameraProvider.unbindAll()
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_FRONT_CAMERA,
+                        preview,
+                        videoCapture,
+                    )
+                    cameraBound.value = true
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to bind camera", e)
+                    cameraBound.value = false
+                }
+            }
+            cameraProviderFuture.addListener(listener, executor)
+            onDispose {
+                activeRecording.value?.stop()
+                activeRecording.value = null
+                cameraProviderFuture.addListener(
+                    {
+                        cameraProviderFuture.get().unbindAll()
+                        cameraBound.value = false
+                    },
+                    executor,
+                )
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                activeRecording.value?.stop()
+                activeRecording.value = null
+                playbackComplete?.complete(Unit)
+                onMirrorDisable()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(mirrorEnabled) {
+        if (!mirrorEnabled) {
+            activeRecording.value?.stop()
+            activeRecording.value = null
+            playbackComplete?.complete(Unit)
+            phase = MirrorPhase.Live
+            playbackFile = null
+            return@LaunchedEffect
+        }
+
+        while (isActive && currentMirrorEnabled) {
+            snapshotFlow { cameraBound.value to videoCaptureHolder.value }
+                .filter { (bound, capture) -> bound && capture != null }
+                .first()
+
+            if (!isActive || !currentMirrorEnabled) break
+
+            val clipSeconds = currentSeconds.coerceIn(SecondsDialMin, SecondsDialMax)
+            phase = MirrorPhase.Recording
+
+            val file = try {
+                recordClip(
+                    context = context,
+                    scope = this,
+                    videoCapture = videoCaptureHolder.value!!,
+                    durationSeconds = clipSeconds,
+                    onRecordingStarted = { activeRecording.value = it },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Recording failed", e)
+                if (!currentMirrorEnabled) break
+                delay(500)
+                continue
+            } finally {
+                activeRecording.value = null
+            }
+
+            if (!isActive || !currentMirrorEnabled) {
+                file.delete()
+                break
+            }
+
+            if (!file.exists() || file.length() == 0L) {
+                Log.e(TAG, "Recorded clip missing or empty: ${file.absolutePath}")
+                file.delete()
+                delay(500)
+                continue
+            }
+            Log.d(TAG, "Recorded clip ${file.length()} bytes: ${file.absolutePath}")
+
+            phase = MirrorPhase.Playing
+            val deferred = CompletableDeferred<Unit>()
+            playbackComplete = deferred
+            playbackFile = file
+            try {
+                deferred.await()
+            } catch (e: CancellationException) {
+                file.delete()
+                throw e
+            } finally {
+                playbackFile = null
+                playbackComplete = null
+                phase = MirrorPhase.Live
+            }
+
+            file.delete()
+
+            if (!isActive || !currentMirrorEnabled) {
+                break
+            }
+        }
+
+        phase = MirrorPhase.Live
+        playbackFile = null
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (phase != MirrorPhase.Playing) {
+            AndroidView(
+                factory = { previewView },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (phase == MirrorPhase.Playing && playbackFile != null) {
+            MirrorVideoPlayback(
+                file = playbackFile!!,
+                onComplete = { playbackComplete?.complete(Unit) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MirrorVideoPlayback(
+    file: File,
+    onComplete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AndroidView(
+        factory = { ctx ->
+            val textureView = TextureView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            val player = ExoPlayer.Builder(ctx).build()
+            fun updateFillTransform(videoSize: VideoSize) {
+                applyFillCenterTransform(textureView, videoSize.width, videoSize.height)
+            }
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    Log.d(TAG, "Playback state=$playbackState for ${file.name}")
+                    if (playbackState == Player.STATE_ENDED) {
+                        onComplete()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.e(TAG, "Playback error for ${file.absolutePath}", error)
+                    onComplete()
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    textureView.post { updateFillTransform(videoSize) }
+                }
+            }
+            textureView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updateFillTransform(player.videoSize)
+            }
+            player.addListener(listener)
+            player.setVideoTextureView(textureView)
+            player.setMediaItem(MediaItem.fromUri(file.toUri()))
+            player.prepare()
+            player.playWhenReady = true
+            textureView.setTag(R.id.mirror_player_tag, player)
+            textureView.setTag(R.id.mirror_player_listener_tag, listener)
+            textureView
+        },
+        onRelease = { textureView ->
+            val player = textureView.getTag(R.id.mirror_player_tag) as? ExoPlayer
+            val listener = textureView.getTag(R.id.mirror_player_listener_tag) as? Player.Listener
+            if (player != null && listener != null) {
+                player.removeListener(listener)
+                player.clearVideoTextureView(textureView)
+                player.release()
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+private fun applyFillCenterTransform(textureView: TextureView, videoWidth: Int, videoHeight: Int) {
+    if (videoWidth <= 0 || videoHeight <= 0) return
+    val viewWidth = textureView.width.toFloat()
+    val viewHeight = textureView.height.toFloat()
+    if (viewWidth <= 0f || viewHeight <= 0f) return
+
+    val videoAspect = videoWidth / videoHeight.toFloat()
+    val viewAspect = viewWidth / viewHeight
+    val scaleX: Float
+    val scaleY: Float
+    if (videoAspect > viewAspect) {
+        scaleX = videoAspect / viewAspect
+        scaleY = 1f
+    } else {
+        scaleX = 1f
+        scaleY = viewAspect / videoAspect
+    }
+    val matrix = Matrix()
+    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    textureView.setTransform(matrix)
+}
+
+private suspend fun recordClip(
+    context: Context,
+    scope: CoroutineScope,
+    videoCapture: VideoCapture<Recorder>,
+    durationSeconds: Int,
+    onRecordingStarted: (Recording) -> Unit,
+): File = suspendCancellableCoroutine { cont ->
+    val file = File(context.cacheDir, "mirror_${System.currentTimeMillis()}.mp4")
+    val outputOptions = FileOutputOptions.Builder(file).build()
+    val executor = ContextCompat.getMainExecutor(context)
+    var recording: Recording? = null
+    var stopTimer: kotlinx.coroutines.Job? = null
+
+    cont.invokeOnCancellation {
+        stopTimer?.cancel()
+        recording?.stop()
+        file.delete()
+    }
+
+    recording = videoCapture.output
+        .prepareRecording(context, outputOptions)
+        .start(executor) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    onRecordingStarted(recording!!)
+                    stopTimer = scope.launch {
+                        delay(durationSeconds * 1000L)
+                        recording?.stop()
+                    }
+                }
+                is VideoRecordEvent.Finalize -> {
+                    stopTimer?.cancel()
+                    if (cont.isCancelled) {
+                        file.delete()
+                        return@start
+                    }
+                    if (event.hasError()) {
+                        file.delete()
+                        cont.resumeWithException(
+                            RuntimeException("Recording failed: ${event.error}"),
+                        )
+                    } else {
+                        cont.resume(file)
+                    }
+                }
+            }
+        }
+}
