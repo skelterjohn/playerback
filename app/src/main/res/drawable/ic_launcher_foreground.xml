@@ -1,11 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright 2026 John Asmuth. SPDX-License-Identifier: Apache-2.0 -->
+<!-- Vector launcher foreground derived from design/ic_launcher_meter.svg (CircleDisplay meter). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FF6200EE"
+        android:fillColor="#808080"
         android:pathData="M54,33 A21,21 0 1,1 53.99,33 Z" />
+    <!-- Recording progress sweep (#8B0000), from pointer clockwise 240° (2/3 circle) -->
+    <path
+        android:fillColor="#8B0000"
+        android:pathData="M54,54 L50.36,33.32 A21,21 0 1,1 37.91,67.50 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="8" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,54 L48.62,23.47"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="butt"
+        android:strokeWidth="4" />
 </vector>
