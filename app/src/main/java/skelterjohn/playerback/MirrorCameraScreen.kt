@@ -269,7 +269,7 @@ private fun MirrorVideoPlayback(
             }
             val player = ExoPlayer.Builder(ctx).build()
             fun updateFillTransform(videoSize: VideoSize) {
-                applyFillCenterTransform(textureView, videoSize.width, videoSize.height)
+                applyMirroredFillCenterTransform(textureView, videoSize.width, videoSize.height)
             }
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -313,7 +313,7 @@ private fun MirrorVideoPlayback(
     )
 }
 
-private fun applyFillCenterTransform(textureView: TextureView, videoWidth: Int, videoHeight: Int) {
+private fun applyMirroredFillCenterTransform(textureView: TextureView, videoWidth: Int, videoHeight: Int) {
     if (videoWidth <= 0 || videoHeight <= 0) return
     val viewWidth = textureView.width.toFloat()
     val viewHeight = textureView.height.toFloat()
@@ -331,7 +331,7 @@ private fun applyFillCenterTransform(textureView: TextureView, videoWidth: Int, 
         scaleY = viewAspect / videoAspect
     }
     val matrix = Matrix()
-    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    matrix.setScale(-scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
     textureView.setTransform(matrix)
 }
 
