@@ -10,18 +10,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import skelterjohn.playerback.ui.theme.PlayerBackTheme
+
+private val DialMargin = 16.dp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +56,17 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (hasCameraPermission) {
-                    CameraPreview(modifier = Modifier.fillMaxSize())
+                    var seconds by remember { mutableIntStateOf(30) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CameraPreview(modifier = Modifier.fillMaxSize())
+                        SecondsDial(
+                            seconds = seconds,
+                            onSecondsChange = { seconds = it },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(DialMargin),
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier.fillMaxSize(),
