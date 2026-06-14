@@ -46,15 +46,28 @@ class MainActivity : ComponentActivity() {
                         ) == PackageManager.PERMISSION_GRANTED,
                     )
                 }
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission(),
-                ) { granted ->
-                    hasCameraPermission = granted
+                var hasAudioPermission by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED,
+                    )
+                }
+                val permissionsLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { results ->
+                    hasCameraPermission = results[Manifest.permission.CAMERA] == true
+                    hasAudioPermission = results[Manifest.permission.RECORD_AUDIO] == true
                 }
 
-                LaunchedEffect(hasCameraPermission) {
-                    if (!hasCameraPermission) {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                LaunchedEffect(Unit) {
+                    val needed = buildList {
+                        if (!hasCameraPermission) add(Manifest.permission.CAMERA)
+                        if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (needed.isNotEmpty()) {
+                        permissionsLauncher.launch(needed.toTypedArray())
                     }
                 }
 
@@ -80,6 +93,7 @@ class MainActivity : ComponentActivity() {
                         MirrorCameraScreen(
                             seconds = seconds,
                             mirrorEnabled = mirrorEnabled,
+                            recordAudio = hasAudioPermission,
                             onMirrorDisable = { mirrorEnabled = false },
                             onDialProgress = { progress, fraction ->
                                 dialProgress = progress

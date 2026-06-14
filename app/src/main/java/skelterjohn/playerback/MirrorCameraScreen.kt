@@ -65,6 +65,7 @@ private enum class MirrorPhase {
 fun MirrorCameraScreen(
     seconds: Int,
     mirrorEnabled: Boolean,
+    recordAudio: Boolean,
     onMirrorDisable: () -> Unit,
     onDialProgress: (MirrorDialProgress, Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -73,6 +74,7 @@ fun MirrorCameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentSeconds by rememberUpdatedState(seconds)
     val currentMirrorEnabled by rememberUpdatedState(mirrorEnabled)
+    val currentRecordAudio by rememberUpdatedState(recordAudio)
 
     var phase by remember { mutableStateOf(MirrorPhase.Live) }
     var playbackFile by remember { mutableStateOf<File?>(null) }
@@ -187,6 +189,7 @@ fun MirrorCameraScreen(
                     scope = this,
                     videoCapture = videoCaptureHolder.value!!,
                     durationSeconds = clipSeconds,
+                    recordAudio = currentRecordAudio,
                     onRecordingStarted = { activeRecording.value = it },
                     onProgress = { onDialProgress(MirrorDialProgress.Recording, it) },
                 )
@@ -331,6 +334,7 @@ private fun MirrorVideoPlayback(
                 updateFillTransform(player.videoSize)
             }
             player.addListener(listener)
+            player.volume = 1f
             player.setVideoTextureView(textureView)
             player.setMediaItem(MediaItem.fromUri(file.toUri()))
             player.prepare()
@@ -382,6 +386,7 @@ private suspend fun recordClip(
     scope: CoroutineScope,
     videoCapture: VideoCapture<Recorder>,
     durationSeconds: Int,
+    recordAudio: Boolean,
     onRecordingStarted: (Recording) -> Unit,
     onProgress: (Float) -> Unit,
 ): File = suspendCancellableCoroutine { cont ->
@@ -397,9 +402,12 @@ private suspend fun recordClip(
         file.delete()
     }
 
-    recording = videoCapture.output
-        .prepareRecording(context, outputOptions)
-        .start(executor) { event ->
+    val pendingRecording = videoCapture.output.prepareRecording(context, outputOptions)
+    recording = if (recordAudio) {
+        pendingRecording.withAudioEnabled()
+    } else {
+        pendingRecording
+    }.start(executor) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
                     onRecordingStarted(recording!!)
