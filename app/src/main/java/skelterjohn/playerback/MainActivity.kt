@@ -24,9 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import skelterjohn.playerback.ui.theme.PlayerBackTheme
 
 private val DialMargin = 16.dp
+private const val SaveDebounceMillis = 400L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,8 +58,21 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (hasCameraPermission) {
-                    var seconds by remember { mutableIntStateOf(30) }
+                    var seconds by remember { mutableIntStateOf(DurationStore.DEFAULT_SECONDS) }
+                    var durationLoaded by remember { mutableStateOf(false) }
                     var mirrorEnabled by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(Unit) {
+                        seconds = DurationStore.loadClipSeconds(context)
+                        durationLoaded = true
+                    }
+
+                    LaunchedEffect(seconds, durationLoaded) {
+                        if (!durationLoaded) return@LaunchedEffect
+                        delay(SaveDebounceMillis)
+                        DurationStore.saveClipSeconds(context, seconds)
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         MirrorCameraScreen(
                             seconds = seconds,
