@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,8 @@ class MainActivity : ComponentActivity() {
                     var seconds by remember { mutableIntStateOf(DurationStore.DEFAULT_SECONDS) }
                     var durationLoaded by remember { mutableStateOf(false) }
                     var mirrorEnabled by remember { mutableStateOf(false) }
+                    var dialProgress by remember { mutableStateOf(MirrorDialProgress.None) }
+                    var dialProgressFraction by remember { mutableFloatStateOf(0f) }
 
                     LaunchedEffect(Unit) {
                         seconds = DurationStore.loadClipSeconds(context)
@@ -78,6 +81,10 @@ class MainActivity : ComponentActivity() {
                             seconds = seconds,
                             mirrorEnabled = mirrorEnabled,
                             onMirrorDisable = { mirrorEnabled = false },
+                            onDialProgress = { progress, fraction ->
+                                dialProgress = progress
+                                dialProgressFraction = fraction
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                         SecondsDial(
@@ -85,6 +92,8 @@ class MainActivity : ComponentActivity() {
                             onSecondsChange = { seconds = it },
                             mirrorModeActive = mirrorEnabled,
                             onMirrorToggle = { mirrorEnabled = !mirrorEnabled },
+                            dialProgress = dialProgress,
+                            dialProgressFraction = dialProgressFraction,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(DialMargin),

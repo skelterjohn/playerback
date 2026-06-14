@@ -61,6 +61,13 @@ private val DialRangeTickStroke = 3.dp
 private val DialIdleFillColor = Color(0x99000000)
 private val DialActiveFillColor = Color.White
 private val DialDraggingFillColor = Color(0xCC404040)
+private val RecordingProgressColor = Color(0xFF8B0000)
+
+enum class MirrorDialProgress {
+    None,
+    Recording,
+    Playing,
+}
 
 fun secondsToDialAngle(seconds: Int): Float {
     val clamped = seconds.coerceIn(SecondsDialMin, SecondsDialMax)
@@ -159,6 +166,8 @@ fun SecondsCircleDisplay(
     seconds: Int,
     isDialDragging: Boolean,
     mirrorModeActive: Boolean = false,
+    dialProgress: MirrorDialProgress = MirrorDialProgress.None,
+    dialProgressFraction: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val currentAngle = secondsToDialAngle(seconds)
@@ -197,6 +206,7 @@ fun SecondsCircleDisplay(
 
                     drawCircle(
                         color = when {
+                            dialProgress != MirrorDialProgress.None -> DialIdleFillColor
                             mirrorModeActive -> DialActiveFillColor
                             isDialDragging -> DialDraggingFillColor
                             else -> DialIdleFillColor
@@ -204,6 +214,22 @@ fun SecondsCircleDisplay(
                         radius = innerRadius,
                         center = center,
                     )
+
+                    if (dialProgress != MirrorDialProgress.None && dialProgressFraction > 0f) {
+                        val sweepColor = when (dialProgress) {
+                            MirrorDialProgress.Recording -> RecordingProgressColor
+                            MirrorDialProgress.Playing -> Color.White
+                            MirrorDialProgress.None -> Color.Transparent
+                        }
+                        drawArc(
+                            color = sweepColor,
+                            startAngle = currentAngle,
+                            sweepAngle = 360f * dialProgressFraction.coerceIn(0f, 1f),
+                            useCenter = true,
+                            topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
+                            size = androidx.compose.ui.geometry.Size(innerRadius * 2, innerRadius * 2),
+                        )
+                    }
 
                     drawArc(
                         color = Color.White.copy(alpha = 0.25f),
@@ -248,6 +274,8 @@ fun SecondsDial(
     onSecondsChange: (Int) -> Unit,
     mirrorModeActive: Boolean,
     onMirrorToggle: () -> Unit,
+    dialProgress: MirrorDialProgress = MirrorDialProgress.None,
+    dialProgressFraction: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     var isDialDragging by remember { mutableStateOf(false) }
@@ -308,6 +336,8 @@ fun SecondsDial(
             seconds = seconds.coerceIn(SecondsDialMin, SecondsDialMax),
             isDialDragging = isDialDragging,
             mirrorModeActive = mirrorModeActive,
+            dialProgress = dialProgress,
+            dialProgressFraction = dialProgressFraction,
         )
     }
 }

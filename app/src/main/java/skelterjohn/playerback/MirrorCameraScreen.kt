@@ -66,6 +66,7 @@ fun MirrorCameraScreen(
     seconds: Int,
     mirrorEnabled: Boolean,
     onMirrorDisable: () -> Unit,
+    onDialProgress: (MirrorDialProgress, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -165,6 +166,7 @@ fun MirrorCameraScreen(
             playbackComplete?.complete(Unit)
             phase = MirrorPhase.Live
             playbackFile = null
+            onDialProgress(MirrorDialProgress.None, 0f)
             return@LaunchedEffect
         }
 
@@ -177,6 +179,7 @@ fun MirrorCameraScreen(
 
             val clipSeconds = currentSeconds.coerceIn(SecondsDialMin, SecondsDialMax)
             phase = MirrorPhase.Recording
+            onDialProgress(MirrorDialProgress.Recording, 0f)
 
             val file = try {
                 recordClip(
@@ -185,6 +188,7 @@ fun MirrorCameraScreen(
                     videoCapture = videoCaptureHolder.value!!,
                     durationSeconds = clipSeconds,
                     onRecordingStarted = { activeRecording.value = it },
+                    onProgress = { onDialProgress(MirrorDialProgress.Recording, it) },
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -211,6 +215,7 @@ fun MirrorCameraScreen(
             Log.d(TAG, "Recorded clip ${file.length()} bytes: ${file.absolutePath}")
 
             phase = MirrorPhase.Playing
+            onDialProgress(MirrorDialProgress.Playing, 0f)
             val deferred = CompletableDeferred<Unit>()
             playbackComplete = deferred
             playbackFile = file
@@ -223,6 +228,7 @@ fun MirrorCameraScreen(
                 playbackFile = null
                 playbackComplete = null
                 phase = MirrorPhase.Live
+                onDialProgress(MirrorDialProgress.None, 0f)
             }
 
             file.delete()
@@ -234,6 +240,7 @@ fun MirrorCameraScreen(
 
         phase = MirrorPhase.Live
         playbackFile = null
+        onDialProgress(MirrorDialProgress.None, 0f)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -247,6 +254,7 @@ fun MirrorCameraScreen(
             MirrorVideoPlayback(
                 file = playbackFile!!,
                 onComplete = { playbackComplete?.complete(Unit) },
+                onProgress = { onDialProgress(MirrorDialProgress.Playing, it) },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -257,6 +265,7 @@ fun MirrorCameraScreen(
 private fun MirrorVideoPlayback(
     file: File,
     onComplete: () -> Unit,
+    onProgress: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
@@ -268,19 +277,49 @@ private fun MirrorVideoPlayback(
                 )
             }
             val player = ExoPlayer.Builder(ctx).build()
+            var progressRunnable: Runnable? = null
+            fun stopProgressUpdates() {
+                progressRunnable?.let { textureView.removeCallbacks(it) }
+            }
+            fun startProgressUpdates() {
+                stopProgressUpdates()
+                val runnable = object : Runnable {
+                    override fun run() {
+                        val duration = player.duration
+                        if (duration > 0) {
+                            onProgress(
+                                (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f),
+                            )
+                        }
+                        if (player.isPlaying) {
+                            textureView.postOnAnimation(this)
+                        }
+                    }
+                }
+                progressRunnable = runnable
+                textureView.setTag(R.id.mirror_progress_runnable_tag, runnable)
+                textureView.postOnAnimation(runnable)
+            }
             fun updateFillTransform(videoSize: VideoSize) {
                 applyMirroredFillCenterTransform(textureView, videoSize.width, videoSize.height)
             }
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     Log.d(TAG, "Playback state=$playbackState for ${file.name}")
-                    if (playbackState == Player.STATE_ENDED) {
-                        onComplete()
+                    when (playbackState) {
+                        Player.STATE_READY -> startProgressUpdates()
+                        Player.STATE_ENDED -> {
+                            stopProgressUpdates()
+                            onProgress(1f)
+                            onComplete()
+                        }
+                        Player.STATE_IDLE -> stopProgressUpdates()
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
                     Log.e(TAG, "Playback error for ${file.absolutePath}", error)
+                    stopProgressUpdates()
                     onComplete()
                 }
 
@@ -301,6 +340,9 @@ private fun MirrorVideoPlayback(
             textureView
         },
         onRelease = { textureView ->
+            (textureView.getTag(R.id.mirror_progress_runnable_tag) as? Runnable)?.let {
+                textureView.removeCallbacks(it)
+            }
             val player = textureView.getTag(R.id.mirror_player_tag) as? ExoPlayer
             val listener = textureView.getTag(R.id.mirror_player_listener_tag) as? Player.Listener
             if (player != null && listener != null) {
@@ -341,6 +383,7 @@ private suspend fun recordClip(
     videoCapture: VideoCapture<Recorder>,
     durationSeconds: Int,
     onRecordingStarted: (Recording) -> Unit,
+    onProgress: (Float) -> Unit,
 ): File = suspendCancellableCoroutine { cont ->
     val file = File(context.cacheDir, "mirror_${System.currentTimeMillis()}.mp4")
     val outputOptions = FileOutputOptions.Builder(file).build()
@@ -361,7 +404,15 @@ private suspend fun recordClip(
                 is VideoRecordEvent.Start -> {
                     onRecordingStarted(recording!!)
                     stopTimer = scope.launch {
-                        delay(durationSeconds * 1000L)
+                        val durationMs = durationSeconds * 1000L
+                        val startTime = System.currentTimeMillis()
+                        while (isActive) {
+                            val elapsed = System.currentTimeMillis() - startTime
+                            val progress = (elapsed / durationMs.toFloat()).coerceIn(0f, 1f)
+                            onProgress(progress)
+                            if (progress >= 1f) break
+                            delay(16)
+                        }
                         recording?.stop()
                     }
                 }
