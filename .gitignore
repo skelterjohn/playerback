@@ -24,8 +24,13 @@ deploymentTargetDropDown.xml
 render.experimental.xml
 
 # Keystore files
+keystore.properties
 *.jks
 *.keystore
+app/release/app-release.aab
+app/release/mapping.txt
+app/release/native-debug-symbols.zip
+/.kotlin/errors
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json
