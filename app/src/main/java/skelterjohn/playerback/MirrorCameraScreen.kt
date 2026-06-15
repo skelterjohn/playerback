@@ -27,8 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,8 +41,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -345,10 +345,11 @@ private fun MirrorSaveToggleButton(
                 CircleShape,
             ),
     ) {
-        Text(
-            text = "Save",
-            color = if (saveEnabled) Color.Black else Color.White,
-            fontSize = 12.sp,
+        Icon(
+            painter = painterResource(R.drawable.ic_save),
+            contentDescription = "Save clip",
+            tint = if (saveEnabled) Color.Black else Color.White,
+            modifier = Modifier.size(24.dp),
         )
     }
 }
