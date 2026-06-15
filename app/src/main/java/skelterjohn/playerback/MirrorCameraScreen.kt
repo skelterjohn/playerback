@@ -2,17 +2,22 @@ package skelterjohn.playerback
 
 import android.content.ContentValues
 import android.content.Context
+import android.app.ActivityManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Size
 import android.graphics.Matrix
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -70,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val TAG = "MirrorCameraScreen"
+private val MirrorPreviewTargetResolution = Size(640, 480)
 
 private enum class MirrorPhase {
     Live,
@@ -110,17 +116,21 @@ fun MirrorCameraScreen(
     val videoCaptureHolder = remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     val activeRecording = remember { mutableStateOf<Recording?>(null) }
     val cameraBound = remember { mutableStateOf(false) }
+    val recordingQualitySelector = remember(context) { mirrorRecordingQualitySelector(context) }
 
     DisposableEffect(lifecycleOwner) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
         val listener = Runnable {
             val cameraProvider = cameraProviderFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.surfaceProvider = previewView.surfaceProvider
-            }
+            val preview = Preview.Builder()
+                .setResolutionSelector(mirrorPreviewResolutionSelector())
+                .build()
+                .also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
             val recorder = Recorder.Builder()
-                .setQualitySelector(QualitySelector.from(Quality.HD))
+                .setQualitySelector(recordingQualitySelector)
                 .build()
             val videoCapture = VideoCapture.withOutput(recorder)
             videoCaptureHolder.value = videoCapture
@@ -456,6 +466,28 @@ private fun applyMirroredFillCenterTransform(textureView: TextureView, videoWidt
     val matrix = Matrix()
     matrix.setScale(-scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
     textureView.setTransform(matrix)
+}
+
+private fun mirrorPreviewResolutionSelector(): ResolutionSelector {
+    return ResolutionSelector.Builder()
+        .setResolutionStrategy(
+            ResolutionStrategy(
+                MirrorPreviewTargetResolution,
+                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+            ),
+        )
+        .build()
+}
+
+private fun mirrorRecordingQualitySelector(context: Context): QualitySelector {
+    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    if (activityManager.isLowRamDevice) {
+        return QualitySelector.from(Quality.SD)
+    }
+    return QualitySelector.fromOrderedList(
+        listOf(Quality.SD, Quality.HD),
+        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
+    )
 }
 
 private suspend fun recordClip(
