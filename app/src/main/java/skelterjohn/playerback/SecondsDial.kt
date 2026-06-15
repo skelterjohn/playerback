@@ -2,8 +2,9 @@ package skelterjohn.playerback
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +14,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +37,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 
 val CircleDisplaySize = 200.dp
 
@@ -55,6 +54,8 @@ const val DialRangeTickStartScale = 0.9f
 const val DialRangeTickEndScale = 1f
 const val CircleBottomHalfLabelAngle = 90f
 const val CircleBottomHalfLabelRadialScale = 0.45f
+
+private const val DialTapAngularSlopDegrees = 5f
 
 private val DialLineEndInset = 2.dp
 private val DialRangeTickStroke = 3.dp
@@ -285,56 +286,54 @@ fun SecondsDial(
     modifier: Modifier = Modifier,
 ) {
     var isDialDragging by remember { mutableStateOf(false) }
-    var gestureSeconds by remember { mutableFloatStateOf(seconds.toFloat()) }
+    val currentSeconds by rememberUpdatedState(seconds)
+    val currentMirrorModeActive by rememberUpdatedState(mirrorModeActive)
 
     Box(
         modifier = modifier
             .pointerInput(mirrorModeActive) {
-                coroutineScope {
-                    launch {
-                        detectTapGestures(onTap = { onMirrorToggle() })
-                    }
-                    if (!mirrorModeActive) {
-                        launch {
-                            var lastDragPosition = Offset.Zero
-                            detectDragGestures(
-                                onDragStart = {
-                                    isDialDragging = true
-                                    gestureSeconds = seconds.toFloat()
-                                    lastDragPosition = it
-                                },
-                                onDragEnd = {
-                                    isDialDragging = false
-                                    onSecondsChange(
-                                        gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
-                                    )
-                                },
-                                onDragCancel = {
-                                    isDialDragging = false
-                                    onSecondsChange(
-                                        gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
-                                    )
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val center = Offset(size.width / 2f, size.height / 2f)
-                                    val radiusPx = minOf(size.width, size.height) / 2f
-                                    val dragDelta = change.position - lastDragPosition
-                                    lastDragPosition = change.position
-                                    val delta = angularDragDeltaDegrees(
-                                        center,
-                                        change.position,
-                                        dragDelta,
-                                        radiusPx,
-                                    )
-                                    if (abs(delta) > 0f) {
-                                        gestureSeconds = (gestureSeconds + secondsChangeForAngleDelta(delta))
-                                            .coerceIn(SecondsDialMin.toFloat(), SecondsDialMax.toFloat())
-                                        onSecondsChange(gestureSeconds.roundToInt())
-                                    }
-                                },
-                            )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radiusPx = minOf(size.width, size.height) / 2f
+                    var lastPosition = down.position
+                    var totalAngularDrag = 0f
+                    var dialAdjustActive = false
+                    var gestureSeconds = currentSeconds.toFloat()
+                    isDialDragging = false
+
+                    drag(down.id) { change ->
+                        val dragDelta = change.position - lastPosition
+                        if (dragDelta == Offset.Zero) return@drag
+                        val delta = angularDragDeltaDegrees(
+                            center,
+                            change.position,
+                            dragDelta,
+                            radiusPx,
+                        )
+                        totalAngularDrag += abs(delta)
+                        lastPosition = change.position
+                        if (!currentMirrorModeActive && totalAngularDrag >= DialTapAngularSlopDegrees) {
+                            if (!dialAdjustActive) {
+                                dialAdjustActive = true
+                                isDialDragging = true
+                            }
+                            if (abs(delta) > 0f) {
+                                gestureSeconds = (gestureSeconds + secondsChangeForAngleDelta(delta))
+                                    .coerceIn(SecondsDialMin.toFloat(), SecondsDialMax.toFloat())
+                                onSecondsChange(gestureSeconds.roundToInt())
+                            }
                         }
+                        change.consume()
+                    }
+
+                    isDialDragging = false
+                    if (totalAngularDrag < DialTapAngularSlopDegrees) {
+                        onMirrorToggle()
+                    } else if (dialAdjustActive && !currentMirrorModeActive) {
+                        onSecondsChange(
+                            gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
+                        )
                     }
                 }
             },
