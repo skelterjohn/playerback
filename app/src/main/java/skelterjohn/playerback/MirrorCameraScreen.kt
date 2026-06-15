@@ -104,6 +104,7 @@ fun MirrorCameraScreen(
     var playbackComplete by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     var saveClipEnabled by remember { mutableStateOf(false) }
     val currentSaveClipEnabled by rememberUpdatedState(saveClipEnabled)
+    val currentOnDialProgress by rememberUpdatedState(onDialProgress)
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -118,6 +119,11 @@ fun MirrorCameraScreen(
     val activeRecording = remember { mutableStateOf<Recording?>(null) }
     val cameraBound = remember { mutableStateOf(false) }
     val recordingQualitySelector = remember(context) { mirrorRecordingQualitySelector(context) }
+    val playbackHolder = remember(context) { MirrorPlaybackHolder(context) }
+
+    DisposableEffect(playbackHolder) {
+        onDispose { playbackHolder.release() }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
@@ -168,6 +174,7 @@ fun MirrorCameraScreen(
             if (event == Lifecycle.Event.ON_STOP) {
                 activeRecording.value?.stop()
                 activeRecording.value = null
+                playbackHolder.stop()
                 playbackComplete?.complete(Unit)
                 onMirrorDisable()
             }
@@ -176,10 +183,24 @@ fun MirrorCameraScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(playbackFile) {
+        val file = playbackFile
+        if (file == null) {
+            playbackHolder.stop()
+            return@LaunchedEffect
+        }
+        playbackHolder.play(
+            file = file,
+            onComplete = { playbackComplete?.complete(Unit) },
+            onProgress = { currentOnDialProgress(MirrorDialProgress.Playing, it) },
+        )
+    }
+
     LaunchedEffect(mirrorEnabled) {
         if (!mirrorEnabled) {
             activeRecording.value?.stop()
             activeRecording.value = null
+            playbackHolder.stop()
             playbackComplete?.complete(Unit)
             phase = MirrorPhase.Live
             playbackFile = null
@@ -281,14 +302,12 @@ fun MirrorCameraScreen(
                 .fillMaxSize()
                 .alpha(if (phase == MirrorPhase.Playing) 0f else 1f),
         )
-        if (phase == MirrorPhase.Playing && playbackFile != null) {
-            MirrorVideoPlayback(
-                file = playbackFile!!,
-                onComplete = { playbackComplete?.complete(Unit) },
-                onProgress = { onDialProgress(MirrorDialProgress.Playing, it) },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        AndroidView(
+            factory = { playbackHolder.textureView },
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(if (phase == MirrorPhase.Playing) 1f else 0f),
+        )
         if (phase == MirrorPhase.Recording) {
             MirrorRecordStopButton(
                 onStop = { activeRecording.value?.stop() },
@@ -352,99 +371,108 @@ private fun MirrorSaveToggleButton(
     }
 }
 
-@Composable
-private fun MirrorVideoPlayback(
-    file: File,
-    onComplete: () -> Unit,
-    onProgress: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AndroidView(
-        factory = { ctx ->
-            val textureView = TextureView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
+private class MirrorPlaybackHolder(context: Context) {
+    val textureView = TextureView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+    }
+
+    private val player = ExoPlayer.Builder(context).build().apply {
+        volume = 1f
+        setVideoTextureView(textureView)
+    }
+
+    private var progressRunnable: Runnable? = null
+    private var playbackListener: Player.Listener? = null
+
+    init {
+        textureView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateFillTransform(player.videoSize)
+        }
+    }
+
+    fun play(
+        file: File,
+        onComplete: () -> Unit,
+        onProgress: (Float) -> Unit,
+    ) {
+        stop()
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                Log.d(TAG, "Playback state=$playbackState for ${file.name}")
+                when (playbackState) {
+                    Player.STATE_READY -> startProgressUpdates(onProgress)
+                    Player.STATE_ENDED -> {
+                        stopProgressUpdates()
+                        onProgress(1f)
+                        onComplete()
+                    }
+                    Player.STATE_IDLE -> stopProgressUpdates()
+                }
             }
-            val player = ExoPlayer.Builder(ctx).build()
-            var progressRunnable: Runnable? = null
-            fun stopProgressUpdates() {
-                progressRunnable?.let { textureView.removeCallbacks(it) }
-            }
-            fun startProgressUpdates() {
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e(TAG, "Playback error for ${file.absolutePath}", error)
                 stopProgressUpdates()
-                val runnable = object : Runnable {
-                    override fun run() {
-                        val duration = player.duration
-                        if (duration > 0) {
-                            onProgress(
-                                (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f),
-                            )
-                        }
-                        if (player.isPlaying) {
-                            textureView.postDelayed(this, DialProgressUpdateIntervalMs)
-                        }
-                    }
-                }
-                progressRunnable = runnable
-                textureView.setTag(R.id.mirror_progress_runnable_tag, runnable)
-                textureView.postDelayed(runnable, DialProgressUpdateIntervalMs)
+                onComplete()
             }
-            fun updateFillTransform(videoSize: VideoSize) {
-                applyMirroredFillCenterTransform(textureView, videoSize.width, videoSize.height)
-            }
-            val listener = object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    Log.d(TAG, "Playback state=$playbackState for ${file.name}")
-                    when (playbackState) {
-                        Player.STATE_READY -> startProgressUpdates()
-                        Player.STATE_ENDED -> {
-                            stopProgressUpdates()
-                            onProgress(1f)
-                            onComplete()
-                        }
-                        Player.STATE_IDLE -> stopProgressUpdates()
-                    }
-                }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    Log.e(TAG, "Playback error for ${file.absolutePath}", error)
-                    stopProgressUpdates()
-                    onComplete()
-                }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                textureView.post { updateFillTransform(videoSize) }
+            }
+        }
+        playbackListener = listener
+        player.addListener(listener)
+        player.setMediaItem(MediaItem.fromUri(file.toUri()))
+        player.prepare()
+        player.playWhenReady = true
+    }
 
-                override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    textureView.post { updateFillTransform(videoSize) }
+    fun stop() {
+        stopProgressUpdates()
+        playbackListener?.let {
+            player.removeListener(it)
+            playbackListener = null
+        }
+        player.stop()
+        player.clearMediaItems()
+    }
+
+    fun release() {
+        stop()
+        player.clearVideoTextureView(textureView)
+        player.release()
+    }
+
+    private fun startProgressUpdates(onProgress: (Float) -> Unit) {
+        stopProgressUpdates()
+        val runnable = object : Runnable {
+            override fun run() {
+                val duration = player.duration
+                if (duration > 0) {
+                    onProgress(
+                        (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f),
+                    )
+                }
+                if (player.isPlaying) {
+                    textureView.postDelayed(this, DialProgressUpdateIntervalMs)
                 }
             }
-            textureView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                updateFillTransform(player.videoSize)
-            }
-            player.addListener(listener)
-            player.volume = 1f
-            player.setVideoTextureView(textureView)
-            player.setMediaItem(MediaItem.fromUri(file.toUri()))
-            player.prepare()
-            player.playWhenReady = true
-            textureView.setTag(R.id.mirror_player_tag, player)
-            textureView.setTag(R.id.mirror_player_listener_tag, listener)
-            textureView
-        },
-        onRelease = { textureView ->
-            (textureView.getTag(R.id.mirror_progress_runnable_tag) as? Runnable)?.let {
-                textureView.removeCallbacks(it)
-            }
-            val player = textureView.getTag(R.id.mirror_player_tag) as? ExoPlayer
-            val listener = textureView.getTag(R.id.mirror_player_listener_tag) as? Player.Listener
-            if (player != null && listener != null) {
-                player.removeListener(listener)
-                player.clearVideoTextureView(textureView)
-                player.release()
-            }
-        },
-        modifier = modifier,
-    )
+        }
+        progressRunnable = runnable
+        textureView.postDelayed(runnable, DialProgressUpdateIntervalMs)
+    }
+
+    private fun stopProgressUpdates() {
+        progressRunnable?.let { textureView.removeCallbacks(it) }
+        progressRunnable = null
+    }
+
+    private fun updateFillTransform(videoSize: VideoSize) {
+        applyMirroredFillCenterTransform(textureView, videoSize.width, videoSize.height)
+    }
 }
 
 private fun applyMirroredFillCenterTransform(textureView: TextureView, videoWidth: Int, videoHeight: Int) {

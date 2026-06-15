@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <item name="mirror_player_tag" type="id" />
-    <item name="mirror_player_listener_tag" type="id" />
-    <item name="mirror_progress_runnable_tag" type="id" />
-</resources>
