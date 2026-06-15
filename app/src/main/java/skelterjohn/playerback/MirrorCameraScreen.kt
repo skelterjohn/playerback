@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val TAG = "MirrorCameraScreen"
+private const val DialProgressUpdateIntervalMs = 50L
 private val MirrorPreviewTargetResolution = Size(640, 480)
 
 private enum class MirrorPhase {
@@ -382,13 +383,13 @@ private fun MirrorVideoPlayback(
                             )
                         }
                         if (player.isPlaying) {
-                            textureView.postOnAnimation(this)
+                            textureView.postDelayed(this, DialProgressUpdateIntervalMs)
                         }
                     }
                 }
                 progressRunnable = runnable
                 textureView.setTag(R.id.mirror_progress_runnable_tag, runnable)
-                textureView.postOnAnimation(runnable)
+                textureView.postDelayed(runnable, DialProgressUpdateIntervalMs)
             }
             fun updateFillTransform(videoSize: VideoSize) {
                 applyMirroredFillCenterTransform(textureView, videoSize.width, videoSize.height)
@@ -530,7 +531,7 @@ private suspend fun recordClip(
                             val progress = (elapsed / durationMs.toFloat()).coerceIn(0f, 1f)
                             onProgress(progress)
                             if (progress >= 1f) break
-                            delay(16)
+                            delay(DialProgressUpdateIntervalMs)
                         }
                         recording?.stop()
                     }
