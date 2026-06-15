@@ -62,6 +62,7 @@ private val DialIdleFillColor = Color(0x99000000)
 private val DialActiveFillColor = Color.White
 private val DialDraggingFillColor = Color(0xCC404040)
 private val RecordingProgressColor = Color(0xFF8B0000)
+private val DialMirrorEdgeColor = Color(0xFFFF0000)
 
 enum class MirrorDialProgress {
     None,
@@ -177,6 +178,7 @@ fun SecondsCircleDisplay(
     BoxWithConstraints(modifier = modifier) {
         val side: Dp = minOf(CircleDisplaySize, maxWidth, maxHeight)
         val circleSizePx = with(density) { side.toPx() }
+        val outerEdgeColor = if (mirrorModeActive) DialMirrorEdgeColor else Color.White
 
         Box(modifier = Modifier.size(side)) {
             DialOverlayLabel(
@@ -195,7 +197,7 @@ fun SecondsCircleDisplay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .border(width = 2.dp, color = Color.White, shape = CircleShape)
+                        .border(width = 2.dp, color = outerEdgeColor, shape = CircleShape)
                         .padding(2.dp)
                         .border(width = 8.dp, color = Color.Black, shape = CircleShape),
                 )
