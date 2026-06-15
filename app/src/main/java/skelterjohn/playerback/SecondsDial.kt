@@ -250,13 +250,15 @@ fun SecondsCircleDisplay(
                             diameter - 24.dp.toPx(),
                         ),
                     )
-                    rotate(degrees = currentAngle - 270f) {
-                        drawLine(
-                            color = Color.White,
-                            start = center,
-                            end = Offset(x = center.x, y = lineEndY),
-                            strokeWidth = 8.dp.toPx(),
-                        )
+                    if (!mirrorModeActive) {
+                        rotate(degrees = currentAngle - 270f) {
+                            drawLine(
+                                color = Color.White,
+                                start = center,
+                                end = Offset(x = center.x, y = lineEndY),
+                                strokeWidth = 8.dp.toPx(),
+                            )
+                        }
                     }
                     val lineLengthPx = center.x + DialLineEndInset.toPx()
                     val tickStrokePx = DialRangeTickStroke.toPx()
@@ -287,50 +289,52 @@ fun SecondsDial(
 
     Box(
         modifier = modifier
-            .pointerInput(Unit) {
+            .pointerInput(mirrorModeActive) {
                 coroutineScope {
                     launch {
                         detectTapGestures(onTap = { onMirrorToggle() })
                     }
-                    launch {
-                        var lastDragPosition = Offset.Zero
-                        detectDragGestures(
-                            onDragStart = {
-                                isDialDragging = true
-                                gestureSeconds = seconds.toFloat()
-                                lastDragPosition = it
-                            },
-                            onDragEnd = {
-                                isDialDragging = false
-                                onSecondsChange(
-                                    gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
-                                )
-                            },
-                            onDragCancel = {
-                                isDialDragging = false
-                                onSecondsChange(
-                                    gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
-                                )
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val center = Offset(size.width / 2f, size.height / 2f)
-                                val radiusPx = minOf(size.width, size.height) / 2f
-                                val dragDelta = change.position - lastDragPosition
-                                lastDragPosition = change.position
-                                val delta = angularDragDeltaDegrees(
-                                    center,
-                                    change.position,
-                                    dragDelta,
-                                    radiusPx,
-                                )
-                                if (abs(delta) > 0f) {
-                                    gestureSeconds = (gestureSeconds + secondsChangeForAngleDelta(delta))
-                                        .coerceIn(SecondsDialMin.toFloat(), SecondsDialMax.toFloat())
-                                    onSecondsChange(gestureSeconds.roundToInt())
-                                }
-                            },
-                        )
+                    if (!mirrorModeActive) {
+                        launch {
+                            var lastDragPosition = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = {
+                                    isDialDragging = true
+                                    gestureSeconds = seconds.toFloat()
+                                    lastDragPosition = it
+                                },
+                                onDragEnd = {
+                                    isDialDragging = false
+                                    onSecondsChange(
+                                        gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
+                                    )
+                                },
+                                onDragCancel = {
+                                    isDialDragging = false
+                                    onSecondsChange(
+                                        gestureSeconds.roundToInt().coerceIn(SecondsDialMin, SecondsDialMax),
+                                    )
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val radiusPx = minOf(size.width, size.height) / 2f
+                                    val dragDelta = change.position - lastDragPosition
+                                    lastDragPosition = change.position
+                                    val delta = angularDragDeltaDegrees(
+                                        center,
+                                        change.position,
+                                        dragDelta,
+                                        radiusPx,
+                                    )
+                                    if (abs(delta) > 0f) {
+                                        gestureSeconds = (gestureSeconds + secondsChangeForAngleDelta(delta))
+                                            .coerceIn(SecondsDialMin.toFloat(), SecondsDialMax.toFloat())
+                                        onSecondsChange(gestureSeconds.roundToInt())
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             },
