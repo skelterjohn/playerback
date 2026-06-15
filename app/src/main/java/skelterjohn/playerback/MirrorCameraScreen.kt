@@ -16,8 +16,14 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -261,6 +270,33 @@ fun MirrorCameraScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        if (phase == MirrorPhase.Recording) {
+            MirrorRecordStopButton(
+                onStop = { activeRecording.value?.stop() },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MirrorRecordStopButton(
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onStop,
+        modifier = modifier
+            .size(56.dp)
+            .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+    ) {
+        Box(
+            Modifier
+                .size(22.dp)
+                .background(Color.White, RoundedCornerShape(3.dp)),
+        )
     }
 }
 
@@ -395,6 +431,7 @@ private suspend fun recordClip(
     val executor = ContextCompat.getMainExecutor(context)
     var recording: Recording? = null
     var stopTimer: kotlinx.coroutines.Job? = null
+    var recordingStartMs = 0L
 
     cont.invokeOnCancellation {
         stopTimer?.cancel()
@@ -411,9 +448,10 @@ private suspend fun recordClip(
             when (event) {
                 is VideoRecordEvent.Start -> {
                     onRecordingStarted(recording!!)
+                    recordingStartMs = System.currentTimeMillis()
+                    val durationMs = durationSeconds * 1000L
                     stopTimer = scope.launch {
-                        val durationMs = durationSeconds * 1000L
-                        val startTime = System.currentTimeMillis()
+                        val startTime = recordingStartMs
                         while (isActive) {
                             val elapsed = System.currentTimeMillis() - startTime
                             val progress = (elapsed / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -426,6 +464,11 @@ private suspend fun recordClip(
                 }
                 is VideoRecordEvent.Finalize -> {
                     stopTimer?.cancel()
+                    if (!cont.isCancelled && recordingStartMs > 0L) {
+                        val durationMs = durationSeconds * 1000L
+                        val elapsed = System.currentTimeMillis() - recordingStartMs
+                        onProgress((elapsed / durationMs.toFloat()).coerceIn(0f, 1f))
+                    }
                     if (cont.isCancelled) {
                         file.delete()
                         return@start
