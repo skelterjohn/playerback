@@ -1,6 +1,10 @@
 package skelterjohn.playerback
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import android.graphics.Matrix
 import android.view.TextureView
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -88,6 +94,8 @@ fun MirrorCameraScreen(
     var phase by remember { mutableStateOf(MirrorPhase.Live) }
     var playbackFile by remember { mutableStateOf<File?>(null) }
     var playbackComplete by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var saveClipEnabled by remember { mutableStateOf(false) }
+    val currentSaveClipEnabled by rememberUpdatedState(saveClipEnabled)
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -226,14 +234,17 @@ fun MirrorCameraScreen(
             }
             Log.d(TAG, "Recorded clip ${file.length()} bytes: ${file.absolutePath}")
 
+            saveClipEnabled = false
             phase = MirrorPhase.Playing
             onDialProgress(MirrorDialProgress.Playing, 0f)
             val deferred = CompletableDeferred<Unit>()
             playbackComplete = deferred
             playbackFile = file
+            var playbackCancelled = false
             try {
                 deferred.await()
             } catch (e: CancellationException) {
+                playbackCancelled = true
                 file.delete()
                 throw e
             } finally {
@@ -243,7 +254,17 @@ fun MirrorCameraScreen(
                 onDialProgress(MirrorDialProgress.None, 0f)
             }
 
-            file.delete()
+            if (!playbackCancelled) {
+                if (currentSaveClipEnabled) {
+                    if (persistMirrorClip(context, file)) {
+                        file.delete()
+                    } else {
+                        Log.w(TAG, "Save failed; keeping cache file ${file.absolutePath}")
+                    }
+                } else {
+                    file.delete()
+                }
+            }
 
             if (!isActive || !currentMirrorEnabled) {
                 break
@@ -278,6 +299,15 @@ fun MirrorCameraScreen(
                     .padding(16.dp),
             )
         }
+        if (phase == MirrorPhase.Playing) {
+            MirrorSaveToggleButton(
+                saveEnabled = saveClipEnabled,
+                onToggle = { saveClipEnabled = !saveClipEnabled },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+            )
+        }
     }
 }
 
@@ -296,6 +326,29 @@ private fun MirrorRecordStopButton(
             Modifier
                 .size(22.dp)
                 .background(Color.White, RoundedCornerShape(3.dp)),
+        )
+    }
+}
+
+@Composable
+private fun MirrorSaveToggleButton(
+    saveEnabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onToggle,
+        modifier = modifier
+            .size(56.dp)
+            .background(
+                if (saveEnabled) Color.White.copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.45f),
+                CircleShape,
+            ),
+    ) {
+        Text(
+            text = "Save",
+            color = if (saveEnabled) Color.Black else Color.White,
+            fontSize = 12.sp,
         )
     }
 }
@@ -484,4 +537,41 @@ private suspend fun recordClip(
                 }
             }
         }
+}
+
+private fun persistMirrorClip(context: Context, source: File): Boolean {
+    val displayName = "PlayerBack_${System.currentTimeMillis()}.mp4"
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/PlayerBack")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return false
+            resolver.openOutputStream(uri)?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: return false
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            Log.d(TAG, "Saved clip to gallery: $displayName")
+            true
+        } else {
+            @Suppress("DEPRECATION")
+            val moviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?.resolve("saved")
+                ?: return false
+            moviesDir.mkdirs()
+            val dest = File(moviesDir, displayName)
+            source.copyTo(dest, overwrite = true)
+            Log.d(TAG, "Saved clip to ${dest.absolutePath}")
+            true
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to persist mirror clip", e)
+        false
+    }
 }
