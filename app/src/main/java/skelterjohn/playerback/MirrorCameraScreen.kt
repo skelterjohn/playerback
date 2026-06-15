@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -110,13 +111,37 @@ fun MirrorCameraScreen(
     val activeRecording = remember { mutableStateOf<Recording?>(null) }
     val cameraBound = remember { mutableStateOf(false) }
 
-    val needsCamera = phase != MirrorPhase.Playing
-
-    DisposableEffect(lifecycleOwner, needsCamera) {
+    DisposableEffect(lifecycleOwner) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
-
-        if (!needsCamera) {
+        val listener = Runnable {
+            val cameraProvider = cameraProviderFuture.get()
+            val preview = Preview.Builder().build().also {
+                it.surfaceProvider = previewView.surfaceProvider
+            }
+            val recorder = Recorder.Builder()
+                .setQualitySelector(QualitySelector.from(Quality.HD))
+                .build()
+            val videoCapture = VideoCapture.withOutput(recorder)
+            videoCaptureHolder.value = videoCapture
+            try {
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    preview,
+                    videoCapture,
+                )
+                cameraBound.value = true
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to bind camera", e)
+                cameraBound.value = false
+            }
+        }
+        cameraProviderFuture.addListener(listener, executor)
+        onDispose {
+            activeRecording.value?.stop()
+            activeRecording.value = null
             cameraProviderFuture.addListener(
                 {
                     cameraProviderFuture.get().unbindAll()
@@ -124,44 +149,6 @@ fun MirrorCameraScreen(
                 },
                 executor,
             )
-            onDispose { }
-        } else {
-            val listener = Runnable {
-                val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(QualitySelector.from(Quality.HD))
-                    .build()
-                val videoCapture = VideoCapture.withOutput(recorder)
-                videoCaptureHolder.value = videoCapture
-                try {
-                    cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        preview,
-                        videoCapture,
-                    )
-                    cameraBound.value = true
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to bind camera", e)
-                    cameraBound.value = false
-                }
-            }
-            cameraProviderFuture.addListener(listener, executor)
-            onDispose {
-                activeRecording.value?.stop()
-                activeRecording.value = null
-                cameraProviderFuture.addListener(
-                    {
-                        cameraProviderFuture.get().unbindAll()
-                        cameraBound.value = false
-                    },
-                    executor,
-                )
-            }
         }
     }
 
@@ -277,12 +264,12 @@ fun MirrorCameraScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (phase != MirrorPhase.Playing) {
-            AndroidView(
-                factory = { previewView },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(if (phase == MirrorPhase.Playing) 0f else 1f),
+        )
         if (phase == MirrorPhase.Playing && playbackFile != null) {
             MirrorVideoPlayback(
                 file = playbackFile!!,
