@@ -72,11 +72,31 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (hasCameraPermission) {
-                    var seconds by remember { mutableIntStateOf(DurationStore.DEFAULT_SECONDS) }
+                    val secondsState = remember { mutableIntStateOf(DurationStore.DEFAULT_SECONDS) }
                     var durationLoaded by remember { mutableStateOf(false) }
-                    var mirrorEnabled by remember { mutableStateOf(false) }
-                    var dialProgress by remember { mutableStateOf(MirrorDialProgress.None) }
-                    var dialProgressFraction by remember { mutableFloatStateOf(0f) }
+                    val mirrorEnabledState = remember { mutableStateOf(false) }
+                    val dialProgressState = remember { mutableStateOf(MirrorDialProgress.None) }
+                    val dialProgressFractionState = remember { mutableFloatStateOf(0f) }
+                    var seconds by secondsState
+                    var mirrorEnabled by mirrorEnabledState
+                    var dialProgress by dialProgressState
+                    var dialProgressFraction by dialProgressFractionState
+
+                    val onMirrorDisable = remember {
+                        { mirrorEnabledState.value = false }
+                    }
+                    val onDialProgress = remember {
+                        { progress: MirrorDialProgress, fraction: Float ->
+                            dialProgressState.value = progress
+                            dialProgressFractionState.value = fraction
+                        }
+                    }
+                    val onMirrorToggle = remember {
+                        { mirrorEnabledState.value = !mirrorEnabledState.value }
+                    }
+                    val onSecondsChange = remember {
+                        { value: Int -> secondsState.intValue = value }
+                    }
 
                     LaunchedEffect(Unit) {
                         seconds = DurationStore.loadClipSeconds(context)
@@ -101,18 +121,15 @@ class MainActivity : ComponentActivity() {
                             seconds = seconds,
                             mirrorEnabled = mirrorEnabled,
                             recordAudio = hasAudioPermission,
-                            onMirrorDisable = { mirrorEnabled = false },
-                            onDialProgress = { progress, fraction ->
-                                dialProgress = progress
-                                dialProgressFraction = fraction
-                            },
+                            onMirrorDisable = onMirrorDisable,
+                            onDialProgress = onDialProgress,
                             modifier = Modifier.fillMaxSize(),
                         )
                         SecondsDial(
                             seconds = seconds,
-                            onSecondsChange = { seconds = it },
+                            onSecondsChange = onSecondsChange,
                             mirrorModeActive = mirrorEnabled,
-                            onMirrorToggle = { mirrorEnabled = !mirrorEnabled },
+                            onMirrorToggle = onMirrorToggle,
                             dialProgress = dialProgress,
                             dialProgressFraction = dialProgressFraction,
                             modifier = Modifier
