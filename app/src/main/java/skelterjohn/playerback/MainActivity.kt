@@ -89,6 +89,13 @@ class MainActivity : ComponentActivity() {
                         DurationStore.saveClipSeconds(context, seconds)
                     }
 
+                    LaunchedEffect(mirrorEnabled) {
+                        if (!mirrorEnabled) {
+                            dialProgress = MirrorDialProgress.None
+                            dialProgressFraction = 0f
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         MirrorCameraScreen(
                             seconds = seconds,

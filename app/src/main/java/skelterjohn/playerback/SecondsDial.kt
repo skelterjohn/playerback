@@ -174,6 +174,8 @@ fun SecondsCircleDisplay(
     val currentAngle = secondsToDialAngle(seconds)
     val density = LocalDensity.current
     val lineEndGapPx = with(density) { DialLineEndInset.toPx() }
+    val activeProgress = if (mirrorModeActive) dialProgress else MirrorDialProgress.None
+    val activeProgressFraction = if (mirrorModeActive) dialProgressFraction else 0f
 
     BoxWithConstraints(modifier = modifier) {
         val side: Dp = minOf(CircleDisplaySize, maxWidth, maxHeight)
@@ -208,7 +210,7 @@ fun SecondsCircleDisplay(
 
                     drawCircle(
                         color = when {
-                            dialProgress != MirrorDialProgress.None -> DialIdleFillColor
+                            activeProgress != MirrorDialProgress.None -> DialIdleFillColor
                             mirrorModeActive -> DialActiveFillColor
                             isDialDragging -> DialDraggingFillColor
                             else -> DialIdleFillColor
@@ -217,8 +219,8 @@ fun SecondsCircleDisplay(
                         center = center,
                     )
 
-                    if (dialProgress != MirrorDialProgress.None && dialProgressFraction > 0f) {
-                        val sweepColor = when (dialProgress) {
+                    if (activeProgress != MirrorDialProgress.None && activeProgressFraction > 0f) {
+                        val sweepColor = when (activeProgress) {
                             MirrorDialProgress.Recording -> RecordingProgressColor
                             MirrorDialProgress.Playing -> Color.White
                             MirrorDialProgress.None -> Color.Transparent
@@ -226,7 +228,7 @@ fun SecondsCircleDisplay(
                         drawArc(
                             color = sweepColor,
                             startAngle = currentAngle,
-                            sweepAngle = 360f * dialProgressFraction.coerceIn(0f, 1f),
+                            sweepAngle = 360f * activeProgressFraction.coerceIn(0f, 1f),
                             useCenter = true,
                             topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
                             size = androidx.compose.ui.geometry.Size(innerRadius * 2, innerRadius * 2),
