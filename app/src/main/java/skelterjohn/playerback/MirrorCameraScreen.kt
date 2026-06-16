@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -76,7 +79,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val TAG = "MirrorCameraScreen"
 private const val DialProgressUpdateIntervalMs = 50L
-private val MirrorPreviewTargetResolution = Size(640, 480)
+private val MirrorPreviewSdResolution = Size(640, 480)
+private val MirrorPreviewHdResolution = Size(1280, 720)
 
 private enum class MirrorPhase {
     Live,
@@ -88,6 +92,8 @@ private enum class MirrorPhase {
 fun MirrorCameraScreen(
     seconds: Int,
     mirrorEnabled: Boolean,
+    hdEnabled: Boolean,
+    onHdToggle: () -> Unit,
     recordAudio: Boolean,
     onMirrorDisable: () -> Unit,
     onDialProgress: (MirrorDialProgress, Float) -> Unit,
@@ -118,20 +124,22 @@ fun MirrorCameraScreen(
     val videoCaptureHolder = remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     val activeRecording = remember { mutableStateOf<Recording?>(null) }
     val cameraBound = remember { mutableStateOf(false) }
-    val recordingQualitySelector = remember(context) { mirrorRecordingQualitySelector(context) }
+    val recordingQualitySelector = remember(context, hdEnabled) {
+        mirrorRecordingQualitySelector(context, hdEnabled)
+    }
     val playbackHolder = remember(context) { MirrorPlaybackHolder(context) }
 
     DisposableEffect(playbackHolder) {
         onDispose { playbackHolder.release() }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, hdEnabled) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
         val listener = Runnable {
             val cameraProvider = cameraProviderFuture.get()
             val preview = Preview.Builder()
-                .setResolutionSelector(mirrorPreviewResolutionSelector())
+                .setResolutionSelector(mirrorPreviewResolutionSelector(hdEnabled))
                 .build()
                 .also {
                     it.surfaceProvider = previewView.surfaceProvider
@@ -325,6 +333,39 @@ fun MirrorCameraScreen(
                     .padding(16.dp),
             )
         }
+        if (!mirrorEnabled) {
+            HdToggleButton(
+                hdEnabled = hdEnabled,
+                onToggle = onHdToggle,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HdToggleButton(
+    hdEnabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onToggle,
+        modifier = modifier
+            .size(56.dp)
+            .background(
+                if (hdEnabled) Color.White.copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.45f),
+                CircleShape,
+            ),
+    ) {
+        Text(
+            text = "HD",
+            color = if (hdEnabled) Color.Black else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+        )
     }
 }
 
@@ -497,26 +538,31 @@ private fun applyMirroredFillCenterTransform(textureView: TextureView, videoWidt
     textureView.setTransform(matrix)
 }
 
-private fun mirrorPreviewResolutionSelector(): ResolutionSelector {
+private fun mirrorPreviewResolutionSelector(hdEnabled: Boolean): ResolutionSelector {
+    val target = if (hdEnabled) MirrorPreviewHdResolution else MirrorPreviewSdResolution
     return ResolutionSelector.Builder()
         .setResolutionStrategy(
             ResolutionStrategy(
-                MirrorPreviewTargetResolution,
+                target,
                 ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
             ),
         )
         .build()
 }
 
-private fun mirrorRecordingQualitySelector(context: Context): QualitySelector {
+private fun mirrorRecordingQualitySelector(context: Context, hdEnabled: Boolean): QualitySelector {
     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    if (activityManager.isLowRamDevice) {
+    if (activityManager.isLowRamDevice && !hdEnabled) {
         return QualitySelector.from(Quality.SD)
     }
-    return QualitySelector.fromOrderedList(
-        listOf(Quality.SD, Quality.HD),
-        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
-    )
+    return if (hdEnabled) {
+        QualitySelector.fromOrderedList(
+            listOf(Quality.HD, Quality.SD),
+            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
+        )
+    } else {
+        QualitySelector.from(Quality.SD)
+    }
 }
 
 private suspend fun recordClip(

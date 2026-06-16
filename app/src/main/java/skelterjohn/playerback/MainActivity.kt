@@ -74,10 +74,13 @@ class MainActivity : ComponentActivity() {
                 if (hasCameraPermission) {
                     val secondsState = remember { mutableIntStateOf(DurationStore.DEFAULT_SECONDS) }
                     var durationLoaded by remember { mutableStateOf(false) }
+                    val hdEnabledState = remember { mutableStateOf(HdSettingsStore.DEFAULT_HD_ENABLED) }
+                    var hdLoaded by remember { mutableStateOf(false) }
                     val mirrorEnabledState = remember { mutableStateOf(false) }
                     val dialProgressState = remember { mutableStateOf(MirrorDialProgress.None) }
                     val dialProgressFractionState = remember { mutableFloatStateOf(0f) }
                     var seconds by secondsState
+                    var hdEnabled by hdEnabledState
                     var mirrorEnabled by mirrorEnabledState
                     var dialProgress by dialProgressState
                     var dialProgressFraction by dialProgressFractionState
@@ -97,16 +100,28 @@ class MainActivity : ComponentActivity() {
                     val onSecondsChange = remember {
                         { value: Int -> secondsState.intValue = value }
                     }
+                    val onHdToggle = remember {
+                        { hdEnabledState.value = !hdEnabledState.value }
+                    }
 
                     LaunchedEffect(Unit) {
                         seconds = DurationStore.loadClipSeconds(context)
                         durationLoaded = true
+                        val loadedHd = HdSettingsStore.loadHdEnabled(context)
+                        hdEnabledState.value = loadedHd
+                        hdLoaded = true
                     }
 
                     LaunchedEffect(seconds, durationLoaded) {
                         if (!durationLoaded) return@LaunchedEffect
                         delay(SaveDebounceMillis)
                         DurationStore.saveClipSeconds(context, seconds)
+                    }
+
+                    LaunchedEffect(hdEnabled, hdLoaded) {
+                        if (!hdLoaded) return@LaunchedEffect
+                        delay(SaveDebounceMillis)
+                        HdSettingsStore.saveHdEnabled(context, hdEnabled)
                     }
 
                     LaunchedEffect(mirrorEnabled) {
@@ -120,6 +135,8 @@ class MainActivity : ComponentActivity() {
                         MirrorCameraScreen(
                             seconds = seconds,
                             mirrorEnabled = mirrorEnabled,
+                            hdEnabled = hdEnabled,
+                            onHdToggle = onHdToggle,
                             recordAudio = hasAudioPermission,
                             onMirrorDisable = onMirrorDisable,
                             onDialProgress = onDialProgress,
